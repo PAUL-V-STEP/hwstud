@@ -113,7 +113,10 @@ py -3.12 -m venv .venv
 ```text
 hwstud/
 ├── .claude/skills/hwstud/       # Skill Claude Code и его DOCX-версия
-├── docs/images/                 # Скриншоты для этого README
+├── docs/
+│   ├── images/                  # Скриншоты для этого README
+│   ├── ИИ-Методист-ТЗ-кратко.md # Краткое ТЗ с акцентом на ИИ
+│   └── hwstud_analysis.docx     # Анализ и варианты развития
 ├── marketing/                   # Рекламные буклеты «ИИ Методист» в PDF
 ├── hwstud-claude/
 │   ├── app/
@@ -142,9 +145,10 @@ hwstud/
 - [архитектура](hwstud-claude/docs/03-ARCHITECTURE.md) — стек, данные, очередь и интеграции;
 - [дизайн](hwstud-claude/docs/02-DESIGN.md) — визуальные правила и экраны;
 - [вход и регистрация](hwstud-claude/docs/07-AUTH-CLASS-CODE-KEYS.md);
-- [установка на REG.RU](hwstud-claude/DEPLOY.md);
+- [установка на REG.RU](hwstud-claude/DEPLOY.md) и [инструкция REG.RU в DOCX](hwstud-claude/REG-RU-INSTALL.docx);
 - [результаты проверок](hwstud-claude/TESTING.md);
-- [анализ и дорожная карта развития](hwstud_analysis_and_development.docx);
+- [краткое ТЗ «ИИ Методист»](docs/ИИ-Методист-ТЗ-кратко.md) — основной функционал с акцентом на ИИ;
+- [анализ и дорожная карта развития](hwstud_analysis_and_development.docx), копия в [docs/hwstud_analysis.docx](docs/hwstud_analysis.docx);
 - [рекламные буклеты](#рекламные-материалы).
 
 ## Рекламные материалы

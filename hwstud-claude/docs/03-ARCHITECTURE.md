@@ -77,8 +77,8 @@ hwstud/
 
 | Таблица | Главные поля |
 |---|---|
-| `groups` | id, name, max_members (20), enroll_open |
-| `students` | id, group_id, nick, nick_norm (нижний регистр, уникальный), created_at, blocked, login_token. ФИО и контакты не хранятся |
+| `groups` | id, name, max_members (20), enroll_open (не используется для новой схемы), enroll_until, enroll_window_started |
+| `students` | id, group_id, nick, nick_norm (нижний регистр, уникальный), created_at, blocked, login_token, key_hash, key_issued_at, key_issued_by, key_failed_count, key_locked_until, last_login_at. ФИО и контакты не хранятся |
 | `lectures` | id, slug (уникальный), num, title, title_norm (уникальный индекс), status (hidden/open), planned_date, announce, header_lines, files_dir, updated_at |
 | `lecture_groups` | lecture_id, group_id — пусто означает «все группы» |
 | `lecture_sections` | lecture_id, idx, title, first_slide |
@@ -91,8 +91,9 @@ hwstud/
 | `sources` | id, author, title, url, type, annotation, priority (main/extra) |
 | `source_refs` | source_id, lecture_id, slide_n, local_number |
 | `assignments` | стабильный id (1–10), position (текущий номер и порядок), title, condition, reference, criteria, typical_errors, threshold (0,7), due_at, max_attempts (4) |
-| `submissions` | id, student_id, assignment_id, attempt, file, mime, size, pages, chars, created_at, late, status, verdict, score (0–10), comment, errors_json, classification, confidence, decided_at |
-| `review_requests` | id, submission_id, created_at, status, answer |
+| `submissions` | id, student_id, assignment_id, attempt, file, mime, size, pages, chars, created_at, late, status, verdict, score (0–10), comment, errors_json, classification, confidence, similarity_json, decided_at |
+| `review_requests` | id, submission_id, question, created_at, status (open/answered), answer (последний ответ, для совместимости) |
+| `review_messages` | id, request_id, author (student/teacher), body до 2000 знаков, created_at; каскадно удаляется вместе с запросом |
 | `jobs` | id, kind, priority, payload_json, status, tries, run_after, started_at, request_sent_at, error, model, tokens_in, tokens_out, cost_est |
 | `announcements` | id, title, body, link, kind (normal/important/deadline), pinned, publish_at, unpublish_at |
 | `announcement_groups` | announcement_id, group_id — пусто означает «все группы» |
@@ -162,6 +163,7 @@ lecture_visible(student, lecture, now) =
 - Задания, объявления и переписка от `content_visible` не зависят.
 - Страницы `/help` и `/help/upload` доступны студенту и преподавателю после входа и также не зависят от `content_visible`. Студент получает только студенческую версию. Преподаватель получает обе версии с переключателем «Студенту / Преподавателю»; выбор преподавательской версии разрешён только его сессии. Ролевой шаблон выбирается на сервере: студенческий HTML не содержит преподавательских текстов, а прямой запрос студента к преподавательской версии возвращает 404. Доступ к ролевым версиям проверяет `access.py`; содержание страниц — `docs/06-HELP.md`.
 - **Файл работы** `/u/<submission_id>`: отдаётся, только если `submission.student_id` = студент сессии или это сессия преподавателя. Иначе 404, без подсказки, что файл существует.
+- **Диалог разбора** `/reviews/<request_id>` доступен только студенту — владельцу связанной работы; `/admin/review-requests/<request_id>` — только преподавателю. Иначе 404. Создание требует непустого `question`; сообщения обеих ролей непустые и до 2000 знаков. Ответ преподавателя добавляет строку `review_messages` и ставит запросу `answered`; уточнение студента добавляет строку и возвращает `open`.
 - **Ссылка на лекцию в объявлении:** если `lecture_visible = False`, шаблон выводит название серым текстом без ссылки: «пока недоступна» или при `exam_active` — «закрыто на время экзамена».
 - **Страница `/about`** без входа показывает только названия лекций со `status = open` (для любой группы).
 - **Анонс:** включить `announce` можно только при заполненном `planned_date`; проверка в форме и в коде сохранения.
@@ -169,13 +171,15 @@ lecture_visible(student, lecture, now) =
 
 ## 6. Вход
 
-- **Студент:** форма «ник» → если ника нет, выбор группы. Других полей нет.
+Полная схема — `07-AUTH-CLASS-CODE-KEYS.md`.
+
+- **Студент:** форма «ник» → личный ключ существующего ника либо выбор группы с открытым окном для нового. Ключ состоит из трёх слов словаря, нормализуется по регистру, разделителям и ЙЦУКЕН, хранится как scrypt-хеш. Ника без ключа не впускаем; действующая старая сессия получает переходную выдачу.
 - **Нормализация ника:** `strip()`, затем проверка по шаблону `^[A-Za-z0-9_-]{3,24}$`. В `nick_norm` хранится `lower()`, уникальный индекс по `nick_norm`. Показывается ник в том виде, как его ввели.
-- **Проверки при создании ника:** группа заполнена меньше чем на 20, набор в группу открыт, `nick_norm` свободен.
-- **Сессия:** подписанная cookie на 90 дней, `HttpOnly`, `Secure`, `SameSite=Lax`, внутри `student_id` и `login_token`. Блокировка ника или смена `login_token` в админке выходит из всех устройств.
-- Вход по нику без пароля — осознанное решение пользователя. Защита от перебора: не больше 20 попыток входа с одного IP в час.
-- **Преподаватель:** пароль сравнивается с хешем `scrypt` (модуль `hashlib`) из `.env`. Не больше 5 ошибок за 15 минут с одного IP.
-- Все формы, меняющие данные, — POST со скрытым CSRF-токеном из сессии.
+- **Окно регистрации:** `groups.enroll_until` сравнивается с текущим UTC без фоновых задач. Длительность 5–15 минут, по умолчанию 10; продление идёт от прежнего окончания, общий предел 60 минут. Создание преподавателем окна не требует. Лимит группы и уникальность сохраняются.
+- **Сессия:** подписанная cookie на 90 дней, `HttpOnly`, `Secure`, `SameSite=Lax`, внутри `student_id` и `login_token`. Выдача, сброс или смена ключа меняет `login_token`; текущая сессия при самостоятельной смене перевыпускается, остальные завершаются.
+- **Карточка:** ключ хранится 10 минут только в памяти процесса под случайным ID и удаляется после подтверждения сохранения. Карточка доступна своему владельцу, использует `no-store` и `no-referrer`, ключ в URL не попадает.
+- **Преподаватель:** пароль сравнивается с хешем `scrypt` из `.env`. Не больше 5 ошибок за 15 минут с одного IP. Управление окнами, создание, сброс и массовая выдача ключей требуют админскую сессию.
+- Все формы, меняющие данные, — POST со скрытым CSRF-токеном из сессии. Лимиты входа и регистрации — в разделе 13.
 
 ## 7. Загрузка лекции
 
@@ -257,7 +261,7 @@ lecture_visible(student, lecture, now) =
 
 ### 8.3. Запрос и ответ
 
-Запрос: `POST {PROXYAPI_BASE_URL}/chat/completions`, заголовок `Authorization: Bearer {PROXYAPI_KEY}`, `model = MODEL_GRADING`, `temperature 0.2`, `max_completion_tokens 1500`, `reasoning_effort = low`. Служебные задачи используют тот же `reasoning_effort` и `max_completion_tokens 2000`: фактическая проверка 23.11.2026 показала, что при 800 токенах модель могла израсходовать весь лимит на рассуждения и вернуть пустой `content` с `finish_reason=length`. В системном сообщении — роль проверяющего, условие, эталон, критерии, типичные ошибки и шкала 0–10. В пользовательском — работа.
+Запрос: `POST {PROXYAPI_BASE_URL}/chat/completions`, заголовок `Authorization: Bearer {PROXYAPI_KEY}`, `model = MODEL_GRADING`, `temperature 0.2`, `max_completion_tokens 1500`, `reasoning_effort = low`. Служебные задачи используют тот же `reasoning_effort` и `max_completion_tokens 2000`: фактическая проверка 23.11.2026 показала, что при 800 токенах модель могла израсходовать весь лимит на рассуждения и вернуть пустой `content` с `finish_reason=length`. В системном сообщении — роль проверяющего, условие, эталон, критерии, типичные ошибки, шкала 0–10 и правила сравнения. Заполненное поле `criteria` объявляется исчерпывающим списком оценки: требования из условия, эталона и ранее проверенных работ не добавляются. При пустом `criteria` основой служат условие и эталон. В пользовательском — текущая работа и, при наличии, пакет ранее проверенных работ для сравнения.
 
 Ответ — строго JSON:
 
@@ -268,10 +272,12 @@ lecture_visible(student, lecture, now) =
   "errors": [{"criterion": "", "description": "", "severity": "low | medium | high"}],
   "classification": "",
   "confidence": 0.0,
-  "comment_for_student": ""
+  "comment_for_student": "",
+  "similarity_matches": [{"reference_id": 12, "match_percent": 0.0}]
 }
 ```
 
+- `similarity_matches` содержит ровно один результат для каждой работы сравнения в текущем пакете: `reference_id` — ID работы, `match_percent` — число от 0 до 100. Для сравнения выбираются последние проверенные преподавателем попытки других студентов по тому же заданию. В модель передаются только ID и подготовленное содержимое, без ников. Все подходящие работы разбиваются на пакеты до четырёх; текущая работа передаётся в каждом пакете. После каждого ответа сохраняются прогресс и суммарные `tokens_in`/`tokens_out`. При паузе по балансу завершённые пакеты не повторяются. Итоговый список, максимум, число сравнений и число недоступных файлов сохраняются в `submissions.similarity_json`; ники подставляются только при показе преподавателю. Процент не меняет автоматически вердикт или баллы.
 - `score` — целое число от 0 до 10, иначе ответ считается невалидным.
 - Невалидный JSON → одна повторная попытка, потом `needs_review`.
 - `confidence < threshold` → `needs_review`, иначе `awaiting_approval`.
@@ -494,6 +500,20 @@ uvicorn запускается строго с одним worker: очередь
 | Активные импорты | Не более 5 и не более 1 ГБ суммарно в `data/import/` |
 | Временные архивы работ | Не более 1; `delete_temp` через 1 час от создания |
 | Пороги баланса «мало» / «критично» | 300 ₽ / 100 ₽, настраиваются |
+
+### Лимиты входа и регистрации
+
+| Счётчик | Лимит и окно | Превышение |
+|---|---|---|
+| `login:{ip}:{nick_norm}` | 10 отправок за 10 минут | 429, попытки для этого ника с этого IP |
+| `login_ip:{ip}` | 300 отправок за час | 429 для сети |
+| `register_ip:{ip}` | 60 успешных регистраций за час | 429, обратиться к преподавателю |
+| `nick_format:{ip}` | 50 неверных форматов за 10 минут | 429 |
+| `class_code:{ip}:{nick_norm}` | 5 неверных кодов за 10 минут, только шаг 5 | 429 |
+| `class_code_ip:{ip}` | 100 неверных кодов за 10 минут, только шаг 5 | 429 |
+| Неверный ключ ника | 5 подряд, хранится в SQLite | 423 и блокировка на 15 минут |
+
+Счётчики IP и пары находятся в памяти процесса. `key_failed_count` и `key_locked_until` переживают перезапуск. Верный ключ обнуляет счётчики ника; выдача нового ключа снимает блокировку и отзывает прежние сессии. Uvicorn доверяет прокси только с 127.0.0.1; `--forwarded-allow-ips` не расширяется, Caddy не принимает поддельный клиентский `X-Forwarded-For`.
 
 ## 14. Файл `.env.example`
 

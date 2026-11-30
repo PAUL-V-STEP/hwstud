@@ -5,22 +5,29 @@
   <div class="card login-card">
     <p class="eyebrow">Курс · рабочая тетрадь</p>
     <h1>{{ title }}</h1>
-    <p class="lead">Войдите по нику. Пароль, ФИО и почта не нужны.</p>
     {% if error %}<div class="form-error" role="alert">{{ error }}</div>{% endif %}
-    <form method="post" action="/login" class="form-stack">
+    <form method="post" action="/login" class="form-stack" autocomplete="off">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% if show_groups %}<input type="hidden" name="nick" value="{{ nick }}">{% endif %}
-      {% if not show_groups %}
+      {% if show_groups or show_key %}<input type="hidden" name="nick" value="{{ nick }}">{% endif %}
+      {% if show_key %}
+      <p class="new-nick">Ник <strong>{{ nick }}</strong></p>
+      <label for="personal-key">Личный ключ</label>
+      <div class="password-field">
+        <input id="personal-key" name="personal_key" type="password" required autocomplete="current-password" autofocus>
+        <button class="password-toggle" type="button" data-password-toggle="personal-key" aria-controls="personal-key" aria-label="Показать личный ключ" aria-pressed="false" title="Показать личный ключ" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        </button>
+      </div>
+      {% elif not show_groups %}
       <label for="nick">Ник</label>
-      <input id="nick" name="nick" value="{{ nick }}" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_-]+" autocomplete="username" autofocus aria-describedby="nick-hint">
-      <p id="nick-hint" class="hint">3–24 символа: латинские буквы, цифры, _ и -. Не используйте фамилию и имя полностью.</p>
+      <input id="nick" name="nick" value="{{ nick }}" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_-]+" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" autofocus>
       {% else %}
       <p class="new-nick">Ник <strong>{{ nick }}</strong> ещё не зарегистрирован. Выберите группу для первого входа.</p>
       <fieldset class="group-picker"><legend>Ваша группа</legend>
         {% for group in groups %}<label class="group-option"><input type="radio" name="group_id" value="{{ group.id }}" required><span>{{ group.name }}</span></label>{% endfor %}
       </fieldset>
       {% endif %}
-      <button class="button primary" type="submit">{{ 'Войти и создать ник' if show_groups else 'Продолжить' }}</button>
+      <div class="button-row"><button class="button primary" type="submit">{{ 'Войти и создать ник' if show_groups else ('Войти' if show_key else 'Продолжить') }}</button>{% if show_groups or show_key %}<a class="button secondary" href="/login">Изменить ник</a>{% endif %}</div>
     </form>
     <a class="admin-entry" href="/admin/login">Вход преподавателя</a>
   </div>

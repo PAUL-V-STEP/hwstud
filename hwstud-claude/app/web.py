@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from .auth import Actor, current_actor, ensure_csrf, pop_flashes
 from .config import get_timezone
 from .db import parse_utc
-from .services import communication, glossary, literature
+from .services import communication, glossary, literature, registration
 
 
 def create_templates(base_dir: Path) -> Jinja2Templates:
@@ -42,8 +42,20 @@ def create_templates(base_dir: Path) -> Jinja2Templates:
 
 def _back_navigation(request: Request, actor: Actor | None, values: dict[str, Any]):
     path = request.url.path
+    if (actor and path == "/") or (actor and actor.is_admin and path == "/admin"):
+        return None
+    if path == "/admin/settings/password" and request.session.get("must_change_password"):
+        return None
+    if path == "/admin/data/deletion":
+        state = values.get("state")
+        if state and state["started_at"]:
+            return None
     if path == "/about":
         return ("/" if actor else "/login", "Карта курса" if actor else "Ко входу")
+    if path == "/admin/login":
+        return "/login", "Ко входу студента"
+    if path == "/login":
+        return None
     if path == "/glossary" or path == "/literature":
         slug = values.get("lecture")
         if slug:
@@ -53,19 +65,32 @@ def _back_navigation(request: Request, actor: Actor | None, values: dict[str, An
         return ("/announcements", "К объявлениям") if path != "/announcements" else ("/", "Карта курса")
     if path in {"/lectures", "/assignments", "/results", "/messages", "/cabinet", "/help", "/help/upload"}:
         return ("/admin", "Обзор") if actor and actor.is_admin else ("/", "Карта курса")
+    if path.startswith("/lectures/"):
+        slug = path.split("/")[2]
+        if path.endswith("/conspectus"):
+            return f"/lectures/{slug}", "К просмотру лекции"
+        return "/lectures", "К списку лекций"
     if path.startswith("/admin/messages/"):
         return "/admin/messages", "К списку веток"
-    if path in {"/admin/settings/password", "/admin/settings/proxyapi"}:
+    if path.startswith("/admin/settings/"):
         return "/admin/settings", "К настройкам"
-    if path == "/admin/data/deletion":
+    if path.startswith("/admin/submissions/"):
+        return "/admin/submissions", "К очереди проверки"
+    if path in {"/admin/data/delete", "/admin/data/deletion"}:
         return "/admin/data", "К данным курса"
+    if path.startswith("/admin/lectures/") or path.startswith("/admin/imports/"):
+        return "/admin/lectures", "К списку лекций"
+    if path.startswith("/admin/students/") or path.startswith("/admin/groups/"):
+        return "/admin/groups", "К группам и никам"
     if path in {
-        "/admin/lectures", "/admin/assignments", "/admin/submissions", "/admin/results",
-        "/admin/glossary", "/admin/literature", "/admin/settings", "/admin/exam",
-        "/admin/groups", "/admin/about", "/admin/data", "/admin/messages",
+        "/admin/lectures", "/admin/announcements", "/admin/assignments", "/admin/submissions",
+        "/admin/results", "/admin/glossary", "/admin/literature", "/admin/settings",
+        "/admin/exam", "/admin/groups", "/admin/about", "/admin/data", "/admin/messages",
     }:
         return "/admin", "Обзор"
-    return None
+    if actor:
+        return ("/admin", "Обзор") if actor.is_admin else ("/", "Карта курса")
+    return "/login", "Ко входу"
 
 
 def render(
@@ -107,6 +132,17 @@ def render(
                 "SELECT COUNT(*) FROM messages WHERE author = 'student' "
                 "AND teacher_read_at IS NULL"
             ).fetchone()[0]
+            registration_state = registration.status(conn)
+            seconds = max(
+                (
+                    item["seconds_left"]
+                    for item in registration_state["windows"]
+                ),
+                default=0,
+            )
+            values["notifications"]["registration_clock"] = (
+                f"{seconds // 60:02d}:{seconds % 60:02d}" if seconds else ""
+            )
         finally:
             conn.close()
     return request.app.state.templates.TemplateResponse(
